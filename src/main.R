@@ -9,26 +9,96 @@
 #'
 #' @note Input IDs with dots (e.g., 'data.raw') are converted to underscores
 #'   in R variable names (e.g., 'data_raw') but preserve dots in CLI args.
-process_data <- function(args) {
-  # Create output directory if needed
-  dir.create(args$output_dir, recursive = TRUE, showWarnings = FALSE)
+#'   
+suppressPackageStartupMessages({
+  library(SingleCellExperiment)
+  library(bluster)
+  library(edgeR)
+  library(scuttle)
+})
 
-  cat("Processing module:", args$name, "\n")
-
-  # Access stage inputs
-  data_sce_files <- args$data_sce
-  cat("  data.sce:", data_sce_files, "\n")
-
-  # TODO: Implement your processing logic here
-  # Example: Read inputs, process, write outputs
-
-  # Write a simple output file
-  output_file <- file.path(args$output_dir, paste0(args$name, "_result.txt"))
-  output_lines <- c(
-    paste("Processed module:", args$name),
-    paste("data.sce:", length(data_sce_files), "file(s)")
+# Assign each cell to one cluster (Louvain on a kNN graph of the embedding)
+run_clustering <- function(sce, k = 20) {
+  set.seed(32)
+  clusters <- bluster::clusterRows(
+    reducedDim(sce, "embedding"),
+    BLUSPARAM = bluster::NNGraphParam(k = k, cluster.fun = "louvain")
   )
-  writeLines(output_lines, output_file)
+  factor(clusters)
+}
 
-  cat("Results written to:", output_file, "\n")
+# One pseudobulk sample per sample x cluster
+run_pseudobulk <- function(sce) {
+  pb <- scuttle::aggregateAcrossCells(
+    sce,
+    ids = DataFrame(sample = sce$sample, cluster = sce$cluster),
+    use.assay.type = "counts"
+  )
+  metadata <- data.frame(
+    sample = factor(pb$sample),
+    condition = factor(as.character(pb$condition), levels = c("reference", "query")),
+    cluster = factor(pb$cluster),
+    ncells = pb$ncells
+  )
+  list(counts_pb = assay(pb, "counts"), metadata = metadata)
+}
+
+# edgeR per cluster, BH correction across all tests
+run_edger <- function(pb, min_cells = 10, min_reps = 3) {
+  counts_pb <- pb$counts_pb
+  metadata <- pb$metadata
+  results_list <- list()
+  
+  for (cl in levels(metadata$cluster)) {
+    idx <- metadata$cluster == cl & metadata$ncells >= min_cells
+    metadata_subset <- metadata[idx, , drop = FALSE]
+    counts_subset <- counts_pb[, idx, drop = FALSE]
+    
+    if (any(table(metadata_subset$condition) < min_reps)) next
+    
+    y <- DGEList(counts = counts_subset)
+    design <- model.matrix(~ condition, data = metadata_subset)
+    keep <- filterByExpr(y, design = design)
+    y <- y[keep, , keep.lib.sizes = FALSE]
+    
+    y <- normLibSizes(y)
+    fit <- glmQLFit(y, design, robust = TRUE)
+    qlf <- glmQLFTest(fit, coef = "conditionquery")
+    
+    results <- topTags(qlf, n = Inf)$table
+    results$gene <- rownames(results)
+    results$cluster <- cl
+    results_list[[cl]] <- results
+  }
+  
+  if (length(results_list) == 0) return(NULL)
+  
+  all_results <- do.call(rbind, results_list)
+  all_results$FDR_global <- p.adjust(all_results$PValue, method = "BH")
+  all_results
+}
+
+# One row per gene: smallest FDR_global across clusters (NA = never tested)
+summarise_genes <- function(all_results, genes) {
+  padj <- rep(NA_real_, length(genes))
+  if (!is.null(all_results)) {
+    min_fdr <- tapply(all_results$FDR_global, all_results$gene, min)
+    padj <- unname(min_fdr[genes])
+  }
+  data.frame(gene = genes, padj = padj, tested = !is.na(padj))
+}
+
+# Called by run.R
+process_data <- function(args) {
+  dir.create(args$output_dir, recursive = TRUE, showWarnings = FALSE)
+  
+  sce <- readRDS(args$data_sce)
+  sce$cluster <- run_clustering(sce, k = args$k)
+  res <- run_edger(run_pseudobulk(sce),
+                   min_cells = args$min_cells, min_reps = args$min_reps)
+  de_genes <- summarise_genes(res, rownames(sce))
+  
+  write.table(de_genes,
+              file.path(args$output_dir, paste0(args$name, ".de_genes.tsv")),
+              sep = "\t", quote = FALSE, row.names = FALSE)
 }
