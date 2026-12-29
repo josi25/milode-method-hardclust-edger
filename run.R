@@ -22,7 +22,11 @@ parser$add_argument("--data.sce", dest="data_sce",
 parser$add_argument("--k", dest = "k", type = "integer", default = 20)
 parser$add_argument("--min_cells", dest = "min_cells", type = "integer", default = 10)
 parser$add_argument("--min_reps", dest = "min_reps", type = "integer", default = 3)
-
+parser$add_argument(
+  "--output",
+  action = "append",
+  default = NULL
+)
 args <- parser$parse_args()
 
 cat("Output directory:", args$output_dir, "\n")

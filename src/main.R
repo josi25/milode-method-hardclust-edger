@@ -98,7 +98,26 @@ process_data <- function(args) {
                    min_cells = args$min_cells, min_reps = args$min_reps)
   de_genes <- summarise_genes(res, rownames(sce))
   
-  write.table(de_genes,
-              file.path(args$output_dir, paste0(args$name, ".de_genes.tsv")),
-              sep = "\t", quote = FALSE, row.names = FALSE)
+  outputs <- as.character(unlist(args$output))
+
+  if (length(outputs) > 0) {
+    output <- outputs[startsWith(outputs, "methods.de_genes=")]
+    stopifnot(length(output) == 1)
+    output_file <- sub("^methods\\.de_genes=", "", output)
+  } else {
+    output_file <- file.path(
+      args$output_dir,
+      paste0(args$name, ".de_genes.tsv")
+    )
+  }
+
+  dir.create(dirname(output_file), recursive = TRUE, showWarnings = FALSE)
+
+  write.table(
+    de_genes,
+    file = output_file,
+    sep = "\t",
+    quote = FALSE,
+    row.names = FALSE
+  )
 }
