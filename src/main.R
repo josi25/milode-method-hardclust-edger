@@ -99,7 +99,7 @@ process_data <- function(args) {
   de_genes <- summarise_genes(res, rownames(sce))
   
   outputs <- as.character(unlist(args$output))
-
+  outputs <- outputs[!is.na(outputs) & nzchar(outputs)]
   if (length(outputs) > 0) {
     output <- outputs[startsWith(outputs, "methods.de_genes=")]
     stopifnot(length(output) == 1)
