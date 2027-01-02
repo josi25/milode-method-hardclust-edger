@@ -85,7 +85,9 @@ summarise_genes <- function(all_results, genes) {
     min_fdr <- tapply(all_results$FDR_global, all_results$gene, min)
     padj <- unname(min_fdr[genes])
   }
-  data.frame(gene = genes, padj = padj, tested = !is.na(padj))
+  score <- -log10(pmax(padj, .Machine$double.xmin))
+  
+  data.frame(gene = genes, padj = padj, tested = !is.na(padj), score = score)
 }
 
 # Called by run.R
